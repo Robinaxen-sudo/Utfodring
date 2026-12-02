@@ -488,6 +488,54 @@ letter-spacing:1px;
 color:var(--text);
 }
 
+.lager{
+background:linear-gradient(160deg,rgba(255,255,255,.11),rgba(255,255,255,.04));
+backdrop-filter:blur(20px);
+-webkit-backdrop-filter:blur(20px);
+border:1px solid var(--glass-b);
+border-radius:22px;
+padding:16px 16px 14px;
+margin-bottom:18px;
+}
+.lager-main{
+display:flex;
+align-items:baseline;
+justify-content:center;
+gap:10px;
+}
+.lager-label{
+font-size:12px;
+font-weight:800;
+letter-spacing:2px;
+text-transform:uppercase;
+color:var(--muted);
+}
+.lager-main strong{
+font-size:48px;
+font-weight:900;
+line-height:1;
+background:linear-gradient(180deg,#fff,var(--c3));
+-webkit-background-clip:text;
+background-clip:text;
+color:transparent;
+}
+.lager-main strong.neg{
+background:linear-gradient(180deg,#fff,var(--red));
+-webkit-background-clip:text;
+background-clip:text;
+}
+.lager-unit{
+font-size:13px;
+color:var(--muted);
+}
+.lager-start{
+margin-top:12px;
+}
+.lager-start input{
+padding:9px 12px;
+font-size:15px;
+}
+
 .buybtn{
 flex:1;
 background:linear-gradient(135deg,#f59e0b,#ff4fa3);
@@ -764,6 +812,18 @@ body{padding-left:40px;padding-right:40px;}
 
 </div>
 
+<div class="lager">
+<div class="lager-main">
+<span class="lager-label">📦 Lager</span>
+<strong id="lagerCount">0</strong>
+<span class="lager-unit">balar</span>
+</div>
+<div class="lager-start">
+<label for="startLager">Startlager (balar kvar sedan innan)</label>
+<input type="number" id="startLager" inputmode="numeric" min="0" value="0" oninput="saveStart()">
+</div>
+</div>
+
 <div class="actions-top">
 
 <button onclick="exportBackup()">📥 Backup</button>
@@ -847,8 +907,6 @@ body{padding-left:40px;padding-right:40px;}
 <button class="mailbtn" onclick="openMail()">SEND TO CEO 📩</button>
 
 </div>
-
-<div class="mailhint">Adress och text fylls i automatiskt. Du fyller själv i ämne.</div>
 
 </div>
 </div>
@@ -1309,6 +1367,23 @@ history
 .filter(isBuy)
 .reduce((sum,item)=>sum+item.count,0);
 
+const fed=history
+.filter(item=>!isBuy(item))
+.reduce((sum,item)=>sum+item.count,0);
+
+const bought=history
+.filter(isBuy)
+.reduce((sum,item)=>sum+item.count,0);
+
+const start=parseInt(document.getElementById("startLager").value)||0;
+
+const lager=start+bought-fed;
+
+const lc=document.getElementById("lagerCount");
+
+lc.textContent=lager;
+lc.classList.toggle("neg",lager<0);
+
 }
 
 function save(){
@@ -1351,7 +1426,10 @@ JSON.parse(
 localStorage.getItem(KEY)||"[]"
 ),
 
-history
+history,
+
+startLager:
+localStorage.getItem(SKEY)||"0"
 
 };
 
@@ -1401,6 +1479,11 @@ JSON.stringify(data.cards||[])
 localStorage.setItem(
 HKEY,
 JSON.stringify(data.history||[])
+);
+
+localStorage.setItem(
+SKEY,
+String(data.startLager||"0")
 );
 
 location.reload();
@@ -1458,6 +1541,23 @@ renderHistory();
 
 })();
 
+
+// ===== Lager =====
+const SKEY="stall_startlager";
+
+function saveStart(){
+try{
+localStorage.setItem(SKEY,document.getElementById("startLager").value);
+}catch(e){}
+updateStats();
+}
+
+(function(){
+try{
+document.getElementById("startLager").value=localStorage.getItem(SKEY)||"0";
+}catch(e){}
+updateStats();
+})();
 
 // ===== E-post =====
 const MKEY="stall_mailtext";
