@@ -704,6 +704,28 @@ z-index:50;
 }
 .toast.show{transform:translate(-50%,0);}
 
+/* ===== Notiser ===== */
+.remind{margin-top:16px;}
+.remind input{padding:10px 12px;font-size:15px;}
+.remind-info{font-size:12px;color:var(--muted);margin-top:6px;}
+.notifcard::before{
+background:linear-gradient(135deg,var(--c4),transparent 40%,transparent 60%,var(--c1));
+}
+.notif-status{font-size:14px;margin:4px 0 14px;color:var(--text);}
+.notif-row{display:flex;gap:10px;margin-top:12px;}
+.notif-row button{
+flex:1;padding:13px;border:none;border-radius:16px;font-weight:800;font-size:14px;color:white;cursor:pointer;
+background:linear-gradient(135deg,var(--c1),var(--c2));
+}
+.notif-row button.alt{background:rgba(255,255,255,.09);border:1px solid var(--glass-b);}
+.notif-row button:active{transform:scale(.96);}
+#dueBanner{display:flex;flex-direction:column;gap:8px;margin-bottom:14px;}
+#dueBanner:empty{display:none;}
+.due{
+padding:12px 14px;border-radius:16px;font-size:14px;font-weight:700;
+background:rgba(251,191,36,.14);border:1px solid rgba(251,191,36,.4);color:var(--c4);
+}
+
 /* ===== Små mobiler ===== */
 @media (max-width:380px){
 header h1{font-size:28px;}
@@ -812,6 +834,8 @@ body{padding-left:40px;padding-right:40px;}
 
 </div>
 
+<div id="dueBanner"></div>
+
 <div class="lager">
 <div class="lager-main">
 <span class="lager-label">📦 Lager</span>
@@ -822,6 +846,18 @@ body{padding-left:40px;padding-right:40px;}
 <label for="startLager">Startlager (balar kvar sedan innan)</label>
 <input type="number" id="startLager" inputmode="numeric" min="0" value="0" oninput="saveStart()">
 </div>
+</div>
+
+<div class="card notifcard" style="margin-bottom:18px">
+<label>🔔 Notiser</label>
+<div class="notif-status" id="notifStatus">Inte aktiverat</div>
+<label for="notifTime">Klockslag för notis</label>
+<input type="time" id="notifTime" value="08:00" oninput="saveNotifTime()">
+<div class="notif-row">
+<button onclick="enableNotif()">Aktivera notiser</button>
+<button class="alt" onclick="testNotif()">Testa</button>
+</div>
+<div class="mailhint">Ställ in antal dagar för varje hage nedan (0 = ingen notis). iPhone: lägg först sidan på hemskärmen.</div>
 </div>
 
 <div class="actions-top">
@@ -1062,6 +1098,12 @@ card.innerHTML=`
 <input type="text" class="f-name" value="${esc(data.name||"")}" placeholder="Ex. Hage 1" oninput="save()">
 </div>
 
+</div>
+
+<div class="remind">
+<label>🔔 Notis efter (dagar sedan utfodring)</label>
+<input type="number" class="f-days" inputmode="numeric" min="0" value="${data.days==null?4:esc(data.days)}" oninput="save()">
+<div class="remind-info"></div>
 </div>
 
 <label style="margin-top:16px">Antal balar</label>
@@ -1401,7 +1443,10 @@ card.querySelector(".f-name").value,
 count:
 parseInt(
 card.querySelector(".f-count").textContent
-)
+),
+
+days:
+parseInt(card.querySelector(".f-days").value)||0
 
 }));
 
@@ -1414,6 +1459,8 @@ localStorage.setItem(
 HKEY,
 JSON.stringify(history)
 );
+
+refreshReminders();
 
 }
 
@@ -1494,6 +1541,237 @@ reader.readAsText(file);
 
 });
 
+// ===== Notiser / påminnelser =====
+const NTKEY="stall_notis_tid";
+let notifBusy=false;
+
+function idb(){
+return new Promise((res,rej)=>{
+const r=indexedDB.open("stall",1);
+r.onupgradeneeded=()=>r.result.createObjectStore("kv");
+r.onsuccess=()=>res(r.result);
+r.onerror=()=>rej(r.error);
+});
+}
+function idbGet(k){
+return idb().then(db=>new Promise((res,rej)=>{
+const q=db.transaction("kv").objectStore("kv").get(k);
+q.onsuccess=()=>res(q.result);
+q.onerror=()=>rej(q.error);
+}));
+}
+function idbSet(k,v){
+return idb().then(db=>new Promise((res,rej)=>{
+const t=db.transaction("kv","readwrite");
+t.objectStore("kv").put(v,k);
+t.oncomplete=()=>res();
+t.onerror=()=>rej(t.error);
+}));
+}
+
+function lastFeed(name){
+const n=(name||"").trim().toLowerCase();
+if(!n) return null;
+let best=null;
+history.forEach(h=>{
+if(isBuy(h)||!h.date) return;
+if((h.name||"").trim().toLowerCase()!==n) return;
+if(!best||h.date>best) best=h.date;
+});
+return best;
+}
+
+function addDaysTo(ds,n){
+const d=new Date(ds+"T12:00:00");
+d.setDate(d.getDate()+n);
+return iso(d);
+}
+
+function daysBetween(a,b){
+return Math.round((new Date(b+"T12:00:00")-new Date(a+"T12:00:00"))/864e5);
+}
+
+function dueTime(ds){
+const parts=(document.getElementById("notifTime").value||"08:00").split(":");
+const d=new Date(ds+"T00:00:00");
+d.setHours(parseInt(parts[0])||0,parseInt(parts[1])||0,0,0);
+return d.getTime();
+}
+
+function getReminders(){
+const out=[];
+document.querySelectorAll("#list .card").forEach(card=>{
+const name=card.querySelector(".f-name").value.trim();
+const days=parseInt(card.querySelector(".f-days").value)||0;
+const info=card.querySelector(".remind-info");
+if(!days){info.textContent="Notis av";return;}
+if(!name){info.textContent="Namnge hagen för att få notis";return;}
+const last=lastFeed(name);
+if(!last){info.textContent="Ingen utfodring sparad ännu";return;}
+const due=addDaysTo(last,days);
+const diff=daysBetween(today(),due);
+info.textContent=diff>0
+?"Nästa notis "+due+" (om "+diff+" d)"
+:diff===0
+?"Notis idag ("+due+")"
+:"Försenad "+(-diff)+" d (sedan "+due+")";
+out.push({
+key:name.toLowerCase()+"|"+last+"|"+days,
+title:"🐴 "+name+": dags att utfodra",
+body:"Senast utfodrad "+last+". Notis efter "+days+" dagar.",
+name:name,last:last,due:due,diff:diff,
+at:dueTime(due)
+});
+});
+return out;
+}
+
+function renderBanner(list){
+const box=document.getElementById("dueBanner");
+if(!box) return;
+box.innerHTML="";
+list.filter(r=>r.at<=Date.now()).forEach(r=>{
+const d=document.createElement("div");
+d.className="due";
+d.textContent="🔔 "+r.name+": dags att utfodra (senast "+r.last+")";
+box.appendChild(d);
+});
+}
+
+async function showNotif(title,body,tag){
+try{
+const reg=await navigator.serviceWorker.getRegistration();
+if(reg){
+await reg.showNotification(title,{body:body,tag:tag,vibrate:[120,60,120]});
+return true;
+}
+}catch(e){}
+try{
+new Notification(title,{body:body,tag:tag});
+return true;
+}catch(e){}
+return false;
+}
+
+async function checkAndNotify(list){
+if(notifBusy||!("Notification" in window)||Notification.permission!=="granted") return;
+notifBusy=true;
+try{
+const sent=(await idbGet("sent"))||[];
+let changed=false;
+for(const r of list){
+if(r.at<=Date.now()&&!sent.includes(r.key)){
+if(await showNotif(r.title,r.body,r.key)){
+sent.push(r.key);
+changed=true;
+}
+}
+}
+if(changed) await idbSet("sent",sent);
+}catch(e){}
+notifBusy=false;
+}
+
+function refreshReminders(){
+const list=getReminders();
+renderBanner(list);
+try{
+idbSet("reminders",list.map(r=>({key:r.key,title:r.title,body:r.body,at:r.at}))).catch(()=>{});
+}catch(e){}
+checkAndNotify(list);
+syncPush(list);
+}
+
+function notifStatusText(){
+const el=document.getElementById("notifStatus");
+if(!("Notification" in window)){
+el.textContent="Notiser stöds inte i den här webbläsaren";
+return;
+}
+const p=Notification.permission;
+el.textContent=p==="granted"?"✓ Notiser är på":p==="denied"?"✗ Blockerade – tillåt i webbläsarens inställningar":"Inte aktiverat";
+}
+
+async function enableNotif(){
+if(!("Notification" in window)){notifStatusText();return;}
+try{await Notification.requestPermission();}catch(e){}
+notifStatusText();
+if(Notification.permission==="granted"){
+try{
+await getSub(true);
+toast("✓ Notiser aktiverade");
+}catch(e){
+toast("Kunde inte aktivera push");
+}
+refreshReminders();
+}
+}
+
+function testNotif(){
+if(!("Notification" in window)||Notification.permission!=="granted"){
+toast("Aktivera notiser först");
+return;
+}
+showNotif("🐴 RingstadStallarna","Notiser fungerar!","test");
+}
+
+function saveNotifTime(){
+try{localStorage.setItem(NTKEY,document.getElementById("notifTime").value);}catch(e){}
+refreshReminders();
+}
+
+// ===== Push via Supabase =====
+const SUPA_URL="https://utqijbgppcstaiwyutzs.supabase.co";
+const VAPID_PUBLIC="BMmkPQ3yh3bBf7otrntp6DclDRhviayiGnsMj1jMGbuAYInz6FHMZJm3lq8nzyXintEdpoJVaW9Cqf7EYW-ElEU";
+let syncT=null,lastSync="";
+
+function b64ToU8(s){
+const p="=".repeat((4-s.length%4)%4);
+const b=atob((s+p).replace(/-/g,"+").replace(/_/g,"/"));
+return Uint8Array.from(b,c=>c.charCodeAt(0));
+}
+
+async function getSub(create){
+const reg=await navigator.serviceWorker.ready;
+if(!reg.pushManager) return null;
+let sub=await reg.pushManager.getSubscription();
+if(!sub&&create){
+sub=await reg.pushManager.subscribe({
+userVisibleOnly:true,
+applicationServerKey:b64ToU8(VAPID_PUBLIC)
+});
+}
+return sub;
+}
+
+// Skickar prenumeration + påminnelser till Supabase så servern kan pusha även när appen är stängd
+function syncPush(list){
+clearTimeout(syncT);
+syncT=setTimeout(async()=>{
+try{
+if(!("Notification" in window)||Notification.permission!=="granted") return;
+const sub=await getSub(false);
+if(!sub) return;
+const body=JSON.stringify({
+action:"register",
+subscription:sub.toJSON(),
+reminders:list.map(r=>({key:r.key,title:r.title,body:r.body,at:r.at}))
+});
+if(body===lastSync) return;
+const r=await fetch(SUPA_URL+"/functions/v1/stall-push",{
+method:"POST",
+headers:{"Content-Type":"application/json"},
+body:body
+});
+if(r.ok) lastSync=body;
+}catch(e){}
+},1500);
+}
+
+if("serviceWorker" in navigator){
+navigator.serviceWorker.register("sw.js").catch(()=>{});
+}
+
 (function(){
 
 let cards=[];
@@ -1557,6 +1835,19 @@ try{
 document.getElementById("startLager").value=localStorage.getItem(SKEY)||"0";
 }catch(e){}
 updateStats();
+})();
+
+// ===== Starta notiser =====
+(function(){
+try{
+document.getElementById("notifTime").value=localStorage.getItem(NTKEY)||"08:00";
+}catch(e){}
+notifStatusText();
+refreshReminders();
+setInterval(refreshReminders,60000);
+document.addEventListener("visibilitychange",()=>{
+if(!document.hidden) refreshReminders();
+});
 })();
 
 // ===== E-post =====
