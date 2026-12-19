@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="sv">
-<head>
+<head><meta name="MSRAI_Label_c3feb43e-95d4-42a1-ae97-85d136991a95_AI_Disclosure" content="Made with AI">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#050816">
@@ -1090,7 +1090,7 @@ card.innerHTML=`
 
 <div>
 <label>Datum</label>
-<input type="date" class="f-date" value="${esc(data.date||globalDate())}" oninput="syncDate(this)">
+<input type="date" class="f-date" value="${esc(data.date||today())}" oninput="syncDate(this)">
 </div>
 
 <div>
@@ -1198,6 +1198,10 @@ toast();
 function saveToHistory(btn){
 
 const card=btn.closest(".card");
+if(parseInt(card.querySelector(".f-count").textContent,10)<=0){
+toast("Ange antal balar först");
+return;
+}
 
 history.unshift({
 
@@ -1607,7 +1611,7 @@ const info=card.querySelector(".remind-info");
 if(!days){info.textContent="Notis av";return;}
 if(!name){info.textContent="Namnge hagen för att få notis";return;}
 const last=lastFeed(name);
-if(!last){info.textContent="Ingen utfodring sparad ännu";return;}
+if(!last){info.textContent="Spara utfodringen för att starta notisen";return;}
 const due=addDaysTo(last,days);
 const diff=daysBetween(today(),due);
 info.textContent=diff>0
@@ -1796,7 +1800,7 @@ localStorage.getItem(HKEY)
 
 // Datumraden startar på datumet i första hagen, annars idag
 document.getElementById("globalDate").value=
-(cards[0]&&cards[0].date)||today();
+today();
 
 markChips();
 
