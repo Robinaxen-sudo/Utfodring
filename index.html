@@ -1606,11 +1606,19 @@ function getReminders(){
 const out=[];
 document.querySelectorAll("#list .card").forEach(card=>{
 const name=card.querySelector(".f-name").value.trim();
-const days=parseInt(card.querySelector(".f-days").value)||0;
+const days=Math.max(0,parseInt(card.querySelector(".f-days").value,10)||0);
+const selected=card.querySelector(".f-date").value;
 const info=card.querySelector(".remind-info");
 if(!days){info.textContent="Notis av";return;}
 if(!name){info.textContent="Namnge hagen för att få notis";return;}
 const last=lastFeed(name);
+// Datumet i formuläret är en ännu inte sparad utfodring.
+// Visa en förhandsvisning, men schemalägg inte förrän utfodringen sparas.
+if(selected && (!last || selected>last)){
+const planned=addDaysTo(selected,days);
+info.textContent="Efter sparad utfodring: nästa notis "+planned;
+return;
+}
 if(!last){info.textContent="Spara utfodringen för att starta notisen";return;}
 const due=addDaysTo(last,days);
 const diff=daysBetween(today(),due);
